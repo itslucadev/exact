@@ -26,6 +26,15 @@ package struct FlightImagePlacement {
 }
 
 extension NodeView {
+    /// Its laid-out border box in its own coordinates: its bounds less the safe area it reaches into
+    /// (`SafeReachIOS.swift`).
+    package var boxBounds: CGRect {
+        #if os(iOS) || os(tvOS)
+        bounds.inset(by: reach)
+        #else
+        bounds
+        #endif
+    }
     /// Native fields keep their published editor box for field layout (LLP
     /// 1104 D5) and read their padding rows. Other content uses the published
     /// box, or the bounds of a box sent none.

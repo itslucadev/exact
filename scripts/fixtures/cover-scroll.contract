@@ -37,4 +37,6 @@ component CoverScroll
                 text "Picker"
           scroll id=(e.name == "picker" ? "picker-scroll" : "home-scroll") testId=(e.name == "picker" ? "picker-scroll" : "home-scroll") flex=1 min-height=0
             text "home top" testId="home-top"
+            // A picture mirrored on its sides, as a hero is under a side strip (NavigationCollapseIOSTests)
+            view height=120 background-color="#3366cc" -exact-safe-area-extend="start end" testId="home-picture"
             column height=1600

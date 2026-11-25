@@ -1218,7 +1218,7 @@ package final class Presenter {
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
         if !rowFill {
             pageGeometryOwed = false
-            fitDocument(); reachPageEdges(); paintCanvas()
+            fitDocument(); reachSafeEdges(); reachPageEdges(); paintCanvas()
         }
         documentRoot = root.subviews.first as? NodeView
         let first = documentRoot
@@ -1237,7 +1237,7 @@ package final class Presenter {
         swipeActions.sync(changed: changed, reshaped: touchedAndAbove(reshapedIDs)); rowCells.sync(changed: changed)
         groupedLists?.sync(changed: changed)
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
-        if !rowFill { pageGeometryOwed = false; reachPageEdges() } // a list mounted now reaches its bands too
+        if !rowFill { pageGeometryOwed = false; reachSafeEdges(); reachPageEdges() } // a list mounted now reaches its bands too
         if !flightHost.isEmpty { flightHost.batchApplied() }
         #if os(tvOS)
         menuKey.sync()

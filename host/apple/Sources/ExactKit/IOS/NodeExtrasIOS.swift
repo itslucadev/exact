@@ -246,6 +246,11 @@ final class NodeExtras {
     /// Whether the kernel has given its reach (`setReach`), zero included: until then a grouped list reaches by its own
     /// rule (`GroupedListView.sideReach`).
     var reachGiven = false
+    /// What the host's reach walk keeps for this box while routes are covered (`SafeReachIOS.swift`)
+    var safeReach = SafeReachState()
+    /// How far a leaf taking its edges is laid out past its box, content and all, with its bounds origin kept
+    /// (`SafeReachIOS.swift`)
+    var take = UIEdgeInsets.zero
     /// The bottom inset a keyboard toolbar gives its scroll view (`KeyboardToolbarIOS.swift`).
     var keyboardInset: CGFloat = 0
     /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
@@ -564,6 +569,20 @@ extension NodeView {
     package var boxExtension: BoxExtension? { extras?.boxExtension }
     /// Whether the kernel has given its reach (`NodeExtras.reachGiven`).
     package var reachGiven: Bool { extras?.reachGiven ?? false }
+    /// The reach walk's state (`NodeExtras.safeReach`).
+    var safeReach: SafeReachState {
+        get { extras?.safeReach ?? SafeReachState() }
+        set {
+            let held = newValue.route != nil || newValue.behavior != nil || newValue.inset != .zero || newValue.insetView != nil
+                || newValue.bounce || newValue.own != .zero
+            if extras != nil || held { more.safeReach = newValue }
+        }
+    }
+    /// How far it is laid out past its box to take its edges (`NodeExtras.take`).
+    package var take: UIEdgeInsets {
+        get { extras?.take ?? .zero }
+        set { if extras != nil || newValue != .zero { more.take = newValue } }
+    }
     /// How far its scroll view lies past its box on each edge: its page band's top and bottom, or
     /// its reach, whichever is larger, the page band reaching no side.
     package var scrollOutset: UIEdgeInsets {

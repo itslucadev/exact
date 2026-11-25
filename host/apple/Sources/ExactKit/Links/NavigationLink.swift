@@ -100,6 +100,17 @@ extension UIViewController {
 /// How routes and their content are laid out, which the core's arrangement,
 /// control bars, scrolling and hatch checks read without navigation.
 package enum RouteGeometry {
+    /// The edges of the container's safe area `node`'s `-exact-safe-area-ignore` gives it (LLP 1123 D4): those it
+    /// names, every edge where it names none, `start` and `end` under its layout direction; none where it names the
+    /// keyboard region alone (`SafeAreaIgnore`'s bits: container 1, keyboard 2, then top, right, bottom, left, start, end).
+    package static func ignoredEdges(_ node: NodeView, rtl: Bool) -> UIRectEdge {
+        let bits = Int(node.style["safe_area_ignore"]?.number ?? 0)
+        guard bits != 0, bits & 1 != 0 || bits & 2 == 0 else { return [] }
+        let named: [(Int, UIRectEdge)] = [(4, .top), (8, .right), (16, .bottom), (32, .left), (64, rtl ? .right : .left), (128, rtl ? .left : .right)]
+        let edges = named.reduce(into: UIRectEdge()) { if bits & $1.0 != 0 { $0.insert($1.1) } }
+        return edges.isEmpty ? .all : edges
+    }
+
     /// The edges, as bits top 1, right 2, bottom 4 and left 8, whose
     /// clearance `route` turns off (`-exact-safe-area`).
     package static func clearanceOff(_ route: NodeView) -> Int { Int(route.style["safe_area"]?.number ?? 0) & 0xf }

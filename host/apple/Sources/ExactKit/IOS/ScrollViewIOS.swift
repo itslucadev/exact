@@ -151,6 +151,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // A reaching scroller's content inset follows the safe area UIKit gives it (`SafeReach.reconcile`)
+        if let node = scrollingNode, node.reach != .zero { SafeReach.reconcile(node) }
     }
     /// UIKit exposes an indicator and its thumb to accessibility even when
     /// the axis has no range. Keep the requested visibility across resizes

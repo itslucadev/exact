@@ -936,6 +936,31 @@ final class NavigationCollapseIOSTests: XCTestCase {
         XCTAssertGreaterThan(sv.adjustedContentInset.top, 0, "inset under the bar")
     }
 
+    /// Under a `viewport-fit="cover"` root a route that clears the side and bottom safe area still runs its
+    /// scroller under them, as a UIKit scroll view at the screen's edges does, with its content resting clear, and
+    /// a picture that mirrors on its sides mirrors to the screen's edge (the iPhone Duo's side strip, the home
+    /// indicator).
+    func testUnderACoverRootTheRoutesScrollerAndPictureReachTheSideAndFoot() throws {
+        let session = try booted("EXACT_COVER_SCROLL_PLAN", label: "cover-reach")
+        let scroll = try node(session, "home-scroll"), sv = try XCTUnwrap(scroll.scroll)
+        let window = try XCTUnwrap(self.window), host = try XCTUnwrap(window.rootViewController)
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+        host.view.layoutIfNeeded()
+        func frame(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        until("the scroller reaches the side and the foot") {
+            frame(sv).maxX >= window.bounds.maxX - 0.5 && frame(sv).maxY >= window.bounds.maxY - 0.5
+        }
+        XCTAssertEqual(frame(sv).maxX, window.bounds.maxX, accuracy: 0.5, "the scroller runs under the side inset")
+        XCTAssertEqual(frame(sv).maxY, window.bounds.maxY, accuracy: 0.5, "the scroller runs under the foot")
+        let top = try node(session, "home-top")
+        XCTAssertLessThanOrEqual(frame(top).maxX, window.bounds.maxX - 84 + 0.5, "its content rests clear of the side")
+        let picture = try node(session, "home-picture")
+        XCTAssertLessThanOrEqual(frame(picture).maxX, window.bounds.maxX - 84 + 0.5, "the picture is laid out clear of the side")
+        until("the picture mirrors to the screen's edge") {
+            picture.boxExtension.map { frame($0.view).maxX >= window.bounds.maxX - 0.5 } ?? false
+        }
+    }
+
     func testAPoppingRouteKeepsItsSideClearanceUntilItLeavesTheWindow() throws {
         for left in [false, true] {
             let (session, nav, route) = try pushed("tall")

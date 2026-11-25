@@ -566,6 +566,15 @@ impl<D: DataSource> Host<D> {
                     batch,
                 );
             }
+            // The edges it names to mirror on, for the host's reach walk to size where the kernel has no band
+            m.derived_prop(
+                id,
+                "boxExtendEdges",
+                kernel
+                    .extension_edges(key)
+                    .map(|edges| edges.map(|on| if on { "1" } else { "0" }).join(" ")),
+                batch,
+            );
             let extension = kernel.extension(key).filter(|edges| *edges != [0.0; 4]);
             m.derived_prop(
                 id,
