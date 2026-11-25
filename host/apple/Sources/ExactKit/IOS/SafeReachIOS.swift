@@ -170,14 +170,16 @@ package struct SafeReach {
         }
         // Only a scroller reaches the sides, as a UIKit scroll view at the screen's edge does; a plain box that fills
         // to the side keeps its box (main's own box reach is the kernel's, at activation)
-        let surface = v.scroll != nil && v === content
+        // and so does a horizontal scroller in its content (a carousel), whose items scroll under the side and rest clear
+        // of it at each end, as a hand-built screen's collection view nested in a vertical scroller does
+        let surface = v.scroll != nil && (v === content || Self.carousel(v, in: content))
         var reach = UIEdgeInsets.zero
         // An edge a leaf takes is laid out to the allocation already: it does not also reach there.
         let takes = leaf ? Self.ignored(v) : []
         for edge in [UIRectEdge.top, .left, .bottom, .right] where touches.contains(edge) && !contained.contains(edge) && !takes.contains(edge) {
             // A list lays its own rows out across: it reaches the top and bottom bands, as a table runs under the home
             // indicator, and not the sides, where its cells would be moved under the strip
-            if v.kind == "list", edge == .left || edge == .right { continue }
+            if v.kind == "list", !Self.carousel(v, in: content), edge == .left || edge == .right { continue }
             // A decorated box covers for what reaches inside it but paints nothing new: the prototype
             // keeps it in its box (the design separates paint from coverage).
             // At an enclosing scroller's padding edge only a nested scroller reaches (UIKit's orthogonal section spans
@@ -216,6 +218,38 @@ package struct SafeReach {
     /// framed to its outset bounds and UIKit adjusts its content on the axes it scrolls (`.scrollableAxes`). Every
     /// setting the pass owns is derived from the current state and undone when that state no longer asks for it, so a
     /// retained view ends as a cold mount would.
+    /// Whether `v` is a horizontal scroller in the content of the route's content scroller.
+    static func carousel(_ v: NodeView, in content: NodeView?) -> Bool {
+        guard v.scroll != nil, let content, outer(v) === content else { return false }
+        let a = axes(v)
+        return a.x && !a.y
+    }
+
+    /// A carousel's side clearance (LLP 1123 C33): the content scroller around it takes the side band into its own
+    /// inset, which UIKit takes out of the safe area of what it holds, so UIKit's adjustment gives the carousel none.
+    /// Exact writes it under `.never` instead, the reach on each side, so its first item rests clear at its start and
+    /// its last at its end while the items scroll under the band.
+    static func applyCarousel(_ reach: UIEdgeInsets, to v: NodeView, _ sv: UIScrollView, scrollLeft: CGFloat) {
+        let want = UIEdgeInsets(top: 0, left: reach.left, bottom: 0, right: reach.right)
+        let old = v.safeReach.inset
+        if reach == .zero {
+            if v.safeReach.behavior == .never, sv.contentInsetAdjustmentBehavior == .never { sv.contentInsetAdjustmentBehavior = .automatic }
+            v.safeReach.behavior = nil
+        } else {
+            if sv.contentInsetAdjustmentBehavior != .never { sv.contentInsetAdjustmentBehavior = .never }
+            v.safeReach.behavior = .never
+        }
+        guard want != old else { return }
+        sv.contentInset.left += want.left - old.left
+        sv.contentInset.right += want.right - old.right
+        v.safeReach.inset = want
+        // The reach and UIKit's own adjustment each move the offset while the inset changes hands: CSS `scrollLeft` is
+        // what it was before the reach, so the first item rests where layout put it
+        if !sv.isTracking, !sv.isDragging, !sv.isDecelerating {
+            sv.contentOffset.x = PixelGrid.offset(CGPoint(x: scrollLeft - sv.adjustedContentInset.left, y: sv.contentOffset.y), in: sv).x
+        }
+    }
+
     static func apply(_ reach: UIEdgeInsets, to v: NodeView) {
         // Leave a box the walk never reached alone: `setReach` marks reach given, which ends the platform's own
         // rules for it (a grouped list's side reach), and a scroller's insets and bounce are main's until it reaches
@@ -223,8 +257,10 @@ package struct SafeReach {
         if reach == .zero, v.reach == .zero, state.behavior == nil, !state.bounce, state.inset == .zero { return }
         // The view is outset on the pixel grid by main's own reach (`setReach`): a scroller grows its scroll view, a
         // box its native view, each with its bounds origin shifted so its children stay where layout put them
+        let scrollLeft = v.scroll.map { $0.contentOffset.x + $0.adjustedContentInset.left } ?? 0
         v.setReach(reach)
         guard let sv = v.scroll else { return }
+        if outer(v) != nil, axes(v).x, !axes(v).y { applyCarousel(reach, to: v, sv, scrollLeft: scrollLeft); return }
         if reach == .zero {
             if let set = v.safeReach.behavior, sv.contentInsetAdjustmentBehavior == set { sv.contentInsetAdjustmentBehavior = .automatic } // PROTO: return UIKit's default
             v.safeReach.behavior = nil
@@ -259,7 +295,8 @@ package struct SafeReach {
     /// bounces, `.always` every axis). PROTO: a primary `.automatic` scroller also adjusts vertically when its
     /// content fits. The adjusted inset trails a restoring bar; a safe-area change must not fill that lag.
     static func reconcile(_ v: NodeView) {
-        guard let sv = v.scroll else { return }
+        // A carousel's side clearance is its own (`applyCarousel`)
+        guard let sv = v.scroll, v.safeReach.behavior != .never else { return }
         if v.safeReach.insetView != ObjectIdentifier(sv) { v.safeReach.inset = .zero; v.safeReach.insetView = ObjectIdentifier(sv) }
         let r = v.reach, own = v.safeReach.own, ci = sv.contentInset
         let adjusts = (x: sv.contentSize.width > sv.bounds.width || sv.alwaysBounceHorizontal,

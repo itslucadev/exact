@@ -961,6 +961,26 @@ final class NavigationCollapseIOSTests: XCTestCase {
         }
     }
 
+    /// A strip that scrolls sideways inside the route's scroller runs under both side insets, as a collection view
+    /// nested in a vertical scroll view does: its first item rests clear of the leading inset at its start and its last
+    /// clear of the trailing inset at its end (LLP 1123 C33)
+    func testUnderACoverRootANestedStripRunsUnderTheSidesAndRestsClearAtEachEnd() throws {
+        let session = try booted("EXACT_COVER_SCROLL_PLAN", label: "cover-strip")
+        let window = try XCTUnwrap(self.window), host = try XCTUnwrap(window.rootViewController)
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 60, bottom: 0, right: 84)
+        host.view.layoutIfNeeded()
+        let strip = try node(session, "home-strip"), sv = try XCTUnwrap(strip.scroll)
+        func frame(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        until("the strip runs under both side insets") {
+            frame(sv).minX <= window.bounds.minX + 0.5 && frame(sv).maxX >= window.bounds.maxX - 0.5
+        }
+        let first = try node(session, "card-1"), last = try node(session, "card-8")
+        XCTAssertEqual(frame(first).minX, window.bounds.minX + 60 + 16, accuracy: 0.5, "the first card rests past the leading inset and the padding")
+        sv.setContentOffset(CGPoint(x: sv.contentSize.width - sv.bounds.width + sv.adjustedContentInset.right, y: 0), animated: false)
+        sv.layoutIfNeeded()
+        XCTAssertEqual(frame(last).maxX, window.bounds.maxX - 84 - 16, accuracy: 0.5, "the last card rests short of the trailing inset and the padding")
+    }
+
     func testAPoppingRouteKeepsItsSideClearanceUntilItLeavesTheWindow() throws {
         for left in [false, true] {
             let (session, nav, route) = try pushed("tall")
