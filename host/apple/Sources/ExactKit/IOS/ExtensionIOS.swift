@@ -15,9 +15,14 @@ package final class BoxExtension {
     let picture: UIView?
     /// How far it reaches past the border box, top right bottom left.
     var outsets: UIEdgeInsets
+    /// Under the mirror and its content, the box's picture stretched over the whole extension where it is opaque and
+    /// fills the box (`stretchedPicture`): UIKit's extension view moves its mirror about a frame behind Core Animation's
+    /// animation of its content, so while the box resizes (a fold, a column opening) the moving seam shows the picture
+    /// and not the page. Nil for the strip.
+    let under: CALayer?
 
-    init(view: UIView, picture: UIView?, outsets: UIEdgeInsets) {
-        self.view = view; self.picture = picture; self.outsets = outsets
+    init(view: UIView, picture: UIView?, outsets: UIEdgeInsets, under: CALayer? = nil) {
+        self.view = view; self.picture = picture; self.outsets = outsets; self.under = under
     }
 }
 
@@ -104,7 +109,9 @@ extension NodeView {
                 picture.isUserInteractionEnabled = false
                 view.automaticallyPlacesContentView = false
                 view.contentView = picture
-                made = BoxExtension(view: view, picture: picture, outsets: outsets)
+                let under = CALayer()
+                view.layer.insertSublayer(under, at: 0)
+                made = BoxExtension(view: view, picture: picture, outsets: outsets, under: under)
             } else {
                 made = BoxExtension(view: ExtensionStrip(), picture: nil, outsets: outsets)
             }
@@ -214,6 +221,24 @@ extension NodeView {
         }
         e.picture?.frame = box
         (e.view as? ExtensionStrip)?.place(around: box)
+        if let under = e.under {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            if under.frame != e.view.bounds { under.frame = e.view.bounds }
+            let shown = stretchedPicture
+            if (under.contents as AnyObject?) !== (shown as AnyObject?) { under.contents = shown }
+        }
+    }
+
+    /// The pixels an image shows, where nothing under them can show through its box: an opaque picture that fills
+    /// the whole box (`cover` or `fill`, no padding, border or corners); nil for any other box.
+    private var stretchedPicture: Any? {
+        guard kind == "image", let fitted = imageLayer, let pixels = fitted.sublayers?.first?.contents,
+              CFGetTypeID(pixels as CFTypeRef) == CGImage.typeID, ["cover", "fill"].contains(style["object_fit"]?.string ?? "fill"),
+              fitted.frame.size.width >= laidOutBox.width - 0.5, fitted.frame.size.height >= laidOutBox.height - 0.5,
+              cornerRadii(in: bounds).allSatisfy({ $0 == 0 }) else { return nil }
+        let alpha = (pixels as! CGImage).alphaInfo
+        return [.none, .noneSkipFirst, .noneSkipLast].contains(alpha) ? pixels : nil
     }
 
     /// Runs `change`, which starts or ends the extension, moving the picture layers to where the box paints its picture
