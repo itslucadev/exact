@@ -7,7 +7,8 @@
 //! `S`, `Q`, `T`, `A` and `Z` with their numbers in user units. Two paths
 //! interpolate when they have the same commands, one for one, after that
 //! normalisation, as Chrome decides it: each number moves linearly, and an
-//! arc's two flags take the first path's until half way, then the second's.
+//! arc's flag that differs between the ends is set between them, as CSS
+//! Shapes 1 §3.1.1.2 has it (LLP 1003.003 D2).
 //! Any other pair is not interpolable, so a `transition` starts nothing and
 //! the path changes at once (CSS Transitions 1 §3), as Chrome shows it.
 //!
@@ -51,7 +52,11 @@ impl PathValue {
 
     /// The path at `progress` from `self` to `to`, which must be
     /// [`PathValue::interpolable`] with it: each number linearly (an easing
-    /// that overshoots extrapolates), an arc's flags discretely at one half.
+    /// that overshoots extrapolates), clamped to what the kernel's path
+    /// parser takes, a finite `f32`, so every value between the ends draws;
+    /// an arc's flag that differs between the ends is set strictly between
+    /// them and is the nearer end's at and beyond either (CSS Shapes 1
+    /// §3.1.1.2, LLP 1003.003 D2).
     pub fn lerp(&self, to: &PathValue, progress: f64) -> PathValue {
         debug_assert!(self.interpolable(to));
         PathValue(
@@ -62,14 +67,15 @@ impl PathValue {
                     let mut args = [0.0; 7];
                     for (i, arg) in args.iter_mut().enumerate() {
                         let flag = a.verb == b'A' && (i == 3 || i == 4);
-                        *arg = if flag {
-                            if progress < 0.5 {
-                                a.args[i]
-                            } else {
-                                b.args[i]
-                            }
+                        *arg = if !flag {
+                            let max = f64::from(f32::MAX);
+                            (a.args[i] + (b.args[i] - a.args[i]) * progress).clamp(-max, max)
+                        } else if progress <= 0.0 {
+                            a.args[i]
+                        } else if progress >= 1.0 {
+                            b.args[i]
                         } else {
-                            a.args[i] + (b.args[i] - a.args[i]) * progress
+                            a.args[i].max(b.args[i])
                         };
                     }
                     PathCommand { verb: a.verb, args }
@@ -117,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn matched_paths_move_number_by_number_and_arc_flags_flip_half_way() {
+    fn matched_paths_move_number_by_number_and_a_differing_arc_flag_is_set_between_the_ends() {
         let down = PathValue(vec![
             cmd(b'M', &[6.0, 9.0]),
             cmd(b'L', &[12.0, 15.0]),
@@ -144,7 +150,26 @@ mod tests {
             cmd(b'M', &[0.0, 0.0]),
             cmd(b'A', &[9.0, 5.0, 0.0, 1.0, 0.0, 10.0, 0.0]),
         ]);
-        assert_eq!(a.lerp(&b, 0.25).to_d(), "M0 0A6 5 0 0 1 10 0");
-        assert_eq!(a.lerp(&b, 0.5).to_d(), "M0 0A7 5 0 1 0 10 0");
+        assert_eq!(a.lerp(&b, 0.0).to_d(), "M0 0A5 5 0 0 1 10 0");
+        assert_eq!(a.lerp(&b, 0.25).to_d(), "M0 0A6 5 0 1 1 10 0");
+        assert_eq!(a.lerp(&b, 0.75).to_d(), "M0 0A8 5 0 1 1 10 0");
+        assert_eq!(a.lerp(&b, 1.0).to_d(), "M0 0A9 5 0 1 0 10 0");
+        assert_eq!(
+            a.lerp(&b, 1.25).to_d(),
+            "M0 0A10 5 0 1 0 10 0",
+            "past the end, the end's flags"
+        );
+        assert_eq!(
+            a.lerp(&b, -0.25).to_d(),
+            "M0 0A4 5 0 0 1 10 0",
+            "before the start, the start's"
+        );
+    }
+
+    #[test]
+    fn a_number_past_the_parsers_range_is_clamped() {
+        let a = PathValue(vec![cmd(b'M', &[0.0, 0.0]), cmd(b'L', &[1.5e38, 0.0])]);
+        let b = PathValue(vec![cmd(b'M', &[0.0, 0.0]), cmd(b'L', &[3e38, 0.0])]);
+        assert_eq!(a.lerp(&b, 2.0).0[1].args[0], f64::from(f32::MAX));
     }
 }

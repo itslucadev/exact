@@ -7,6 +7,7 @@ use exact_kernel::{NodeKey, RegionPublication};
 use exact_plan::EventKind;
 use exact_runner::runner::{ActionBinding, ActionBindingRefusal};
 
+#[derive(Clone)]
 pub(crate) enum ActionSlot {
     Absent,
     Refused,
@@ -20,6 +21,7 @@ pub(crate) struct RegionActions<'a> {
     pub eligible: &'a dyn Fn(NodeKey) -> bool,
     pub motion: &'a dyn Fn(NodeKey, &Rc<()>) -> bool,
 }
+#[derive(Clone)]
 pub(crate) struct ActionNode {
     pub key: NodeKey,
     pub parent: Option<NodeKey>,
@@ -49,8 +51,81 @@ impl ActionNode {
                     })
             })
     }
+    /// A node's press and swipe bindings as the runner captures them now.
+    fn capture(
+        node: &NodeRef<'_>,
+        scene: &Scene<'_>,
+        actions: &mut RegionActions<'_>,
+        budget: &mut ActionBudget,
+    ) -> Result<Self, String> {
+        let mut slot = |kind| -> Result<ActionSlot, String> {
+            let Some(binding) = (actions.capture)(node.key, kind) else {
+                return Ok(ActionSlot::Absent);
+            };
+            budget.events += 1;
+            if budget.events > 256 {
+                return Err("content retained action count limit".into());
+            }
+            match binding {
+                Ok(binding) => {
+                    budget.utf8 += binding.retained_utf8_bytes();
+                    if budget.utf8 > 65536 {
+                        return Err("content retained action UTF-8 limit".into());
+                    }
+                    Ok(ActionSlot::Bound(Rc::new(binding)))
+                }
+                Err(_) => Ok(ActionSlot::Refused),
+            }
+        };
+        let press = slot(EventKind::Press)?;
+        let swipe = slot(EventKind::Swiperight)?;
+        let swipe_left = slot(EventKind::Swipeleft)?;
+        let swipe_policy = ([&swipe, &swipe_left]
+            .iter()
+            .any(|s| matches!(s, ActionSlot::Bound(_)))
+            && Presented::from_style(node.style) == Presented::IDENTITY
+            && !node.children().iter().any(|id| {
+                scene
+                    .kernel
+                    .node(*id)
+                    .is_some_and(|n| n.props.bool(PropId::SwipeIndicator) == Some(true))
+            })
+            && matches!(
+                node.style.touch_action,
+                exact_kernel::TouchAction::None
+                    | exact_kernel::TouchAction::PanY
+                    | exact_kernel::TouchAction::PanLeftPanY
+                    | exact_kernel::TouchAction::PanRightPanY
+            ))
+        .then(|| {
+            (
+                node.style.touch_action.pans(),
+                node.style
+                    .transition
+                    .matching(exact_motion::Property::Translate)
+                    .cloned(),
+            )
+        });
+        Ok(ActionNode {
+            key: node.key,
+            parent: node
+                .parent
+                .and_then(|id| scene.kernel.node(id))
+                .map(|n| n.key),
+            blocked: !(actions.eligible)(node.key),
+            press,
+            swipe,
+            swipe_left,
+            swipe_policy,
+        })
+    }
 }
-
+/// What a picture's captured actions hold, against their limits.
+#[derive(Default)]
+struct ActionBudget {
+    events: usize,
+    utf8: usize,
+}
 const COMMANDS: usize = exact_kernel::region::REGION_NODES * 12;
 /// Numeric interaction geometry owned by the same picture as the pixels.
 /// Collection limits include the logical end, even when its row is unmounted.
@@ -179,6 +254,8 @@ pub(super) struct Picture {
     owner: ViewId,
     action_identity: Rc<()>,
     by_id: BTreeMap<ViewId, usize>,
+    /// The painter's `region_motion` when it was taken.
+    motion: u64,
 }
 impl Picture {
     pub(super) fn belongs_to(&self, region: &crate::content_region::ContentRegionState) -> bool {
@@ -202,10 +279,18 @@ impl Picture {
             if p.matches(publication)
                 && p.dark == painter.dark
                 && p.scale == painter.scale.to_bits()
+                && p.motion == painter.region_motion
             {
                 return Ok(p.clone());
             }
         }
+        // @ref LLP 1003.003 D7 — a picture taken again for the publication
+        // it holds (a clip that moves, the appearance or the scale) keeps the
+        // actions it captured and their identity: a press or a swipe begun
+        // on it goes on across the pixels and outlines it takes again.
+        let kept = (painter.region_picture.as_ref())
+            .filter(|p| p.matches(publication) && p.belongs_to(region))
+            .cloned();
         if publication.frames().len() > exact_kernel::region::REGION_NODES {
             return Err("content mounted node limit".into());
         }
@@ -217,7 +302,9 @@ impl Picture {
                 .kernel
                 .node_by_key(f.node)
                 .ok_or("content node retired before capture")?;
-            if (scene.presented)(node.id).moves() {
+            // A swipe that moves a kept picture's node holds its permit,
+            // which replay checks
+            if kept.is_none() && (scene.presented)(node.id).moves() {
                 return Err("content capture refuses internally transformed presentation".into());
             }
             if node.node_type == NodeType::TextInput {
@@ -252,8 +339,7 @@ impl Picture {
         let mut commands = Vec::new();
         let mut nodes = Vec::new();
         let mut command_cost = 0usize;
-        let mut event_count = 0usize;
-        let mut string_bytes = 0usize;
+        let mut budget = ActionBudget::default();
         let mut by_id = BTreeMap::new();
         while let Some(visit) = stack.pop() {
             let id = match visit {
@@ -439,65 +525,13 @@ impl Picture {
                 return Err("content flat paint command limit".into());
             }
             let i = nodes.len();
-            let mut slot = |kind| -> Result<ActionSlot, String> {
-                let Some(binding) = (actions.capture)(node.key, kind) else {
-                    return Ok(ActionSlot::Absent);
-                };
-                event_count += 1;
-                if event_count > 256 {
-                    return Err("content retained action count limit".into());
-                }
-                match binding {
-                    Ok(binding) => {
-                        string_bytes += binding.retained_utf8_bytes();
-                        if string_bytes > 65536 {
-                            return Err("content retained action UTF-8 limit".into());
-                        }
-                        Ok(ActionSlot::Bound(Rc::new(binding)))
-                    }
-                    Err(_) => Ok(ActionSlot::Refused),
-                }
-            };
-            let press = slot(EventKind::Press)?;
-            let swipe = slot(EventKind::Swiperight)?;
-            let swipe_left = slot(EventKind::Swipeleft)?;
-            let swipe_policy = ([&swipe, &swipe_left]
-                .iter()
-                .any(|s| matches!(s, ActionSlot::Bound(_)))
-                && Presented::from_style(node.style) == Presented::IDENTITY
-                && !node.children().iter().any(|id| {
-                    scene
-                        .kernel
-                        .node(*id)
-                        .is_some_and(|n| n.props.bool(PropId::SwipeIndicator) == Some(true))
-                })
-                && matches!(
-                    node.style.touch_action,
-                    exact_kernel::TouchAction::None
-                        | exact_kernel::TouchAction::PanY
-                        | exact_kernel::TouchAction::PanLeftPanY
-                        | exact_kernel::TouchAction::PanRightPanY
-                ))
-            .then(|| {
-                (
-                    node.style.touch_action.pans(),
-                    node.style
-                        .transition
-                        .matching(exact_motion::Property::Translate)
-                        .cloned(),
-                )
-            });
-            let action = ActionNode {
-                key: node.key,
-                parent: node
-                    .parent
-                    .and_then(|id| scene.kernel.node(id))
-                    .map(|n| n.key),
-                blocked: !(actions.eligible)(node.key),
-                press,
-                swipe,
-                swipe_left,
-                swipe_policy,
+            let action = match &kept {
+                Some(kept) => (kept.by_id.get(&id))
+                    .map(|k| &kept.nodes[*k].action)
+                    .filter(|a| a.key == node.key)
+                    .cloned()
+                    .ok_or("content recapture identity mismatch")?,
+                None => ActionNode::capture(&node, scene, actions, &mut budget)?,
             };
             by_id.insert(id, i);
             nodes.push(NodePaint {
@@ -513,7 +547,8 @@ impl Picture {
                 payload,
                 opacity,
                 axes,
-                css_clip: node.style.rare.clip_path.clone(),
+                // A clip a transition moves (LLP 1003.003 D7)
+                css_clip: (scene.clips)(id).unwrap_or_else(|| node.style.rare.clip_path.clone()),
                 scroll: scroll_offset,
                 action,
             });
@@ -537,7 +572,8 @@ impl Picture {
                 .node_by_key(region.binding().owner)
                 .ok_or("content owner removed")?
                 .id,
-            action_identity: Rc::new(()),
+            action_identity: kept.map_or_else(|| Rc::new(()), |p| p.action_identity.clone()),
+            motion: painter.region_motion,
             by_id,
         }))
     }
@@ -906,10 +942,19 @@ impl<'a> Replay<'a> {
                     // @ref LLP 1043.000 §3 D7 — retain the same CSS outline
                     // through trunk's parent-first projection and replay.
                     if n.css_clip.has_path() {
-                        css_clips.push(painter.backend.push_css_clip(
-                            &n.css_clip.resolved(g.outer.rect.2, g.outer.rect.3),
-                            parent.pre_translate(g.outer.rect.0, g.outer.rect.1),
-                        ));
+                        let css = n.css_clip.resolved(g.outer.rect.2, g.outer.rect.3);
+                        // A clip that draws no area clips the whole box (CSS Masking 1 §5)
+                        css_clips.push(if css.draws_nothing() {
+                            painter
+                                .backend
+                                .push_clip(&Shape::rect((0., 0., 0., 0.)), parent);
+                            true
+                        } else {
+                            painter.backend.push_css_clip(
+                                &css,
+                                parent.pre_translate(g.outer.rect.0, g.outer.rect.1),
+                            )
+                        });
                     }
                     n.paint.paint(painter.backend.as_mut(), g, parent);
                     // The overflow clip holds a text's own lines, as the

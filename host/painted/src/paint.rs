@@ -349,6 +349,9 @@ pub struct Scene<'a> {
     pub paths: &'a dyn Fn(ViewId) -> Option<exact_motion::PathValue>,
     /// A `filter` while a transition moves it (LLP 1003.002 D8).
     pub filters: &'a dyn Fn(ViewId) -> Option<exact_motion::FilterValue>,
+    /// A box's `clip-path` while a transition moves it (LLP 1003.003 D7),
+    /// which its pixels and its hits both read.
+    pub clips: &'a dyn Fn(ViewId) -> Option<exact_kernel::clip::ClipPath>,
     /// Scroll offsets of scroll containers (host state, LLP 1010).
     pub scroll: &'a BTreeMap<ViewId, (f32, f32)>,
     /// The page's scroll offset: the window is a viewport over a document.
@@ -440,6 +443,12 @@ pub struct Painter {
     pub(crate) composition: Option<Rc<field::Composition>>,
     pub(crate) inline_text: HashMap<ViewId, Rc<inline_frame::PaintedInline>>,
     region_picture: Option<Rc<region::Picture>>,
+    /// How many times a list a transition moves (a `d`, a `filter`, a clip)
+    /// presented a new value: a current region whose picture was taken at
+    /// another count captures again (LLP 1003.003 D7), even a picture a
+    /// failed display restored; one held while its replacement is pending
+    /// keeps what it painted.
+    region_motion: u64,
     region_frame: Option<region::Published>,
     damage: damage::Retained,
     /// `backgroundMaterial` names the schema lacks.
@@ -565,6 +574,7 @@ impl Painter {
             lift: Lift::default(),
             shared: SharedState::default(),
             region_picture: None,
+            region_motion: 0,
             region_frame: None,
             damage: Default::default(),
             materials: Default::default(),
@@ -1066,12 +1076,20 @@ impl Painter {
         }
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
-        let css = node.style.rare.clip_path.resolved(sw, sh);
+        let moving = (walk.scene.clips)(node.id);
+        let css = moving
+            .as_ref()
+            .unwrap_or(&node.style.rare.clip_path)
+            .resolved(sw, sh);
         let clip_ts = ts.pre_translate(sx, sy);
-        let path_clip = css.has_path() && self.backend.push_css_clip(&css, clip_ts);
-        self.without_grid(transformed, |painter| {
-            painter.box_content(walk, &node, rect, ts, offset, clip_rect);
-        });
+        // A clip that draws no area clips the whole box (CSS Masking 1 §5)
+        let hidden = css.draws_nothing();
+        let path_clip = !hidden && css.has_path() && self.backend.push_css_clip(&css, clip_ts);
+        if !hidden {
+            self.without_grid(transformed, |painter| {
+                painter.box_content(walk, &node, rect, ts, offset, clip_rect);
+            });
+        }
         shape::clip_hits(
             &mut walk.boxes[hit_start..],
             &css,
