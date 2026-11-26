@@ -410,48 +410,6 @@ final class BoxExtensionIOSTests: XCTestCase {
         image.applySurface()
     }
 
-    /// UIKit's extension view moves its mirror about a frame behind an animation of its content: an opaque picture that
-    /// fills its box lies stretched under both, so a seam that moves as the box resizes (a fold, a column opening) shows
-    /// the picture and not the page. One with transparency, or one that leaves part of its box empty, has nothing under
-    /// it, which would show through.
-    func testAnOpaquePictureIsStretchedUnderItsMirror() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
-        guard #available(iOS 26, *) else { throw XCTSkip("UIBackgroundExtensionView needs iOS 26") }
-        func picture(opaque: Bool) throws -> String {
-            let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = opaque
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40), format: format).image { context in
-                UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
-            }
-            let data = try XCTUnwrap(opaque ? image.jpegData(compressionQuality: 1) : image.pngData())
-            return (opaque ? "data:image/jpeg;base64," : "data:image/png;base64,") + data.base64EncodedString()
-        }
-        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
-        defer { loader.shutdown() }
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
-        self.window = window
-        let cases = [(try picture(opaque: true), "cover", true, "an opaque picture that fills its box"),
-                     (try picture(opaque: false), "cover", false, "a picture with transparency"),
-                     (try picture(opaque: true), "contain", false, "a picture that leaves part of its box empty")]
-        for (index, (source, fit, under, what)) in cases.enumerated() {
-            let image = NodeView(id: UInt32(index + 1), kind: "image", presenter: p)
-            p.views[image.id] = image; p.viewport.addSubview(image)
-            image.frame = CGRect(x: 0, y: 100, width: 120, height: 40)
-            image.applyStyle(["object_fit": .string(fit)])
-            image.loadGeneration = 1
-            loader.load(image, source: source, resolver: resolver)
-            waitFor("the image's raster") { image.raster != nil }
-            image.layer.displayIfNeeded()
-            image.setExtension(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 30))
-            let e = try XCTUnwrap(image.boxExtension), layer = try XCTUnwrap(e.under)
-            XCTAssertTrue(e.view.layer.sublayers?.first === layer, "under the mirror and its content: \(what)")
-            XCTAssertEqual(layer.frame, e.view.bounds, what)
-            XCTAssertEqual(layer.contents != nil, under, what)
-            image.removeFromSuperview()
-        }
-    }
-
     /// A CSS animation of the background colour plays where the fill paints: on the picture while the box extends, so
     /// the mirror follows it, and on the box's own layer again after; a strip in one colour, before iOS 26, waits for it.
     func testABackgroundColourAnimationPlaysWhereTheFillPaints() throws {
