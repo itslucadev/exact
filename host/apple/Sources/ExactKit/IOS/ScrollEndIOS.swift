@@ -22,6 +22,7 @@ extension NodeView {
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === self.scrollView, presenter?.elementScrolls.cutting !== scrollView else { return }
         followingEndAnimated = false; authoredScrollAnimating = false
+        if let after = afterScrollAnimation { afterScrollAnimation = nil; if after() { return } }
         presenter?.elementScrolls.revealEnded(scrollView)
         // A smooth correction's driver ends its own motion (`OffsetDriver`);
         // a UIKit animation's end is not its end.

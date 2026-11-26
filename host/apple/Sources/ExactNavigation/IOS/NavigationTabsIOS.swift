@@ -809,11 +809,12 @@ extension NavigationHost {
 
     /// Press `tab` as a tap on its item does, unless the tab is disabled.
     /// Then scroll `screen` (`reselectedRoot`), if given, to its top unless
-    /// the press asked for a row there (`scrollToTop`).
+    /// the press asked its list to move (`scrollToTop`).
     func pressTab(_ tab: NodeView, scrolling screen: RouteController? = nil) {
         let requests = screen == nil ? nil : presenter.collections.lastRequests()
+        let asked = screen.flatMap { contentScroller(of: $0) }.map { ($0.id, $0.scrollAsks) }
         if !tab.disabled { presenter.press(tab.id) }
-        if let screen { scrollToTop(screen, since: requests) }
+        if let screen { scrollToTop(screen, since: requests, asked: asked) }
     }
 
     /// The authored tab whose panel is tab `index`.
@@ -848,33 +849,68 @@ extension NavigationHost {
     /// list's latest request before the press (`CollectionHost.lastRequests`),
     /// read for them all because the press may make the screen's list, or
     /// make another list the screen's.
-    func scrollToTop(_ c: RouteController, since requests: [UInt32: UInt64]? = nil) {
-        guard let sv = contentScrollView(of: c) else { return }
+    /// `asked`: the screen's list and its `scrollAsks` before the press; a list the press made had asked nothing.
+    func scrollToTop(_ c: RouteController, since requests: [UInt32: UInt64]? = nil, asked: (UInt32, UInt)? = nil) {
+        #if os(iOS)
+        // What the press left decides: it may have shown something else, or answered the tap itself.
+        guard c.viewIfLoaded?.window != nil, presentedNavigations.isEmpty, c.navigationController?.topViewController === c,
+              let sv = contentScrollView(of: c) else { return }
         let node = contentScroller(of: c)
-        if let node, presenter.collections.owns(node.id) {
-            if let requests, presenter.collections.lastRequest(node.id) != requests[node.id] ?? 0 { return }
-            presenter.collections.readerMoves(node.id)
-        }
+        if let node, presenter.collections.owns(node.id), let requests, presenter.collections.lastRequest(node.id) != requests[node.id] ?? 0 { return }
+        if let node, node.scrollAsks != (asked.flatMap { $0.0 == node.id ? $0.1 : nil } ?? 0) { return }
+        // The reader's own scroll, as a status-bar tap is: older reveals and carried positions give way, and a far
+        // windowed list cuts to two screens from the top (`scrollViewShouldScrollToTop`)
+        _ = node?.scrollViewShouldScrollToTop(sv)
         guard scrollsToTopAnimated else { return restAtTop(sv, in: c) }
-        // Where the top is now, asked of UIKit: the content at its start with as much of the bar open as UIKit opens
-        // there (a collapsed title, a search field the scroll hid), found by putting it there and back in this turn,
-        // before anything draws. Then UIKit's animation takes it there, and opens the bar as it arrives, as its
-        // status-bar tap does. No inset sampled before stands in for it: UIKit lays the bar out anew at launch, on a
-        // fold, as a filter moves into it, and the widest it once gave sent the content past the top.
+        let top = openTop(sv, in: c)
+        guard abs(top - sv.contentOffset.y) > 0.5 else { return }
+        let aim = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top), in: sv, clamped: false)
+        sv.setContentOffset(aim, animated: true)
+        // The bar can change in flight (a filter projected into it, a fold): the content comes to rest at its top
+        // under the bar as it is when it lands. Only where this scroll landed: a touch stops it elsewhere.
+        node?.afterScrollAnimation = { [weak sv] in
+            guard let sv, !sv.isTracking, !sv.isDragging, !sv.isDecelerating, abs(sv.contentOffset.y - aim.y) < 0.5 else { return false }
+            let now = -sv.adjustedContentInset.top
+            guard abs(sv.contentOffset.y - now) > 0.5 else { return false }
+            sv.setContentOffset(PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: now), in: sv), animated: true)
+            return true
+        }
+        #endif
+        // tvOS: a list's way back to its top is the focus model's (Menu returns the focus to the tab bar), not a
+        // second press of its tab.
+    }
+
+    /// Where the content's top is now, with as much of the bar open as UIKit opens there: a large title, a search
+    /// field the scroll hid. UIKit's own scroll to top (the status-bar tap) opens both, and UIKit publishes neither
+    /// that operation nor the open inset, so the scroller is put at its top with the bar opened (`restAtTop`) and
+    /// back in this turn, before anything draws, with Exact's own scroll reactions muted (`probingScroll`). Where
+    /// nothing can open, it is the inset UIKit has. Nothing sampled before stands in for it: UIKit lays the bar out
+    /// anew at launch, on a fold, as a filter moves into it.
+    func openTop(_ sv: UIScrollView, in c: RouteController) -> CGFloat {
+        #if os(iOS)
+        // A refresh holds its room open, which a pull would change
+        if sv.refreshControl?.isRefreshing == true { return -sv.adjustedContentInset.top }
+        #endif
+        guard c.navigationItem.barOpensAtTop, let nav = c.navigationController, !nav.isNavigationBarHidden else { return -sv.adjustedContentInset.top }
         let start = sv.contentOffset
+        NodeView.probingScroll = true
+        defer { NodeView.probingScroll = false }
         restAtTop(sv, in: c)
-        let top = sv.contentOffset
-        guard abs(top.y - start.y) > 0.5 else { return }
+        let top = sv.contentOffset.y
         UIView.performWithoutAnimation {
             sv.contentOffset = start
-            if let nav = c.navigationController { nav.navigationBar.layoutIfNeeded(); nav.view.layoutIfNeeded() }
+            nav.navigationBar.setNeedsLayout()
+            nav.view.setNeedsLayout()
+            nav.navigationBar.layoutIfNeeded()
+            nav.view.layoutIfNeeded()
         }
-        sv.setContentOffset(top, animated: true)
+        return top
     }
 
     /// Where `scrollToTop` ends, in one turn: under the agent's frozen clock,
     /// where Exact starts no UIKit animation, and to find the top it then
-    /// animates to: the content at its top and a large title expanded. Measured in UIKit alone on iOS 27, an offset written
+    /// animates to (`openTop`): the content at its top, a large title
+    /// expanded and a search field the scroll hid shown. Measured in UIKit alone on iOS 27, an offset written
     /// at the top under a collapsed title leaves it collapsed, and one written
     /// above the top opens the title and leaves the content that far below
     /// the bar. So the scroller is pulled past its top and put at rest there,
@@ -884,7 +920,7 @@ extension NavigationHost {
         sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
         // tvOS has no large titles.
         #if !os(tvOS)
-        guard c.navigationItem.largeTitleDisplayMode == .always, c.viewIfLoaded?.window != nil,
+        guard c.navigationItem.barOpensAtTop, c.viewIfLoaded?.window != nil,
               let nav = c.navigationController, nav.topViewController === c, nav.transitionCoordinator == nil,
               !nav.isNavigationBarHidden else { return }
         UIView.performWithoutAnimation {

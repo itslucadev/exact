@@ -6,7 +6,7 @@ use super::*;
 use crate::presenter::top::SurfacePainter;
 use exact_kernel::HostCover;
 use exact_runner::{DataError, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Shelf's data, as much as its screens read: a library of two books, no
@@ -625,6 +625,35 @@ fn the_top_bar_takes_its_on_scroll_colour_and_a_retapped_tab_scrolls_to_the_top(
     p.scroll_to(list, (0.0, 300.0));
     touch(&mut p, BOTTOM, Some("tab-home"));
     assert_eq!(p.scroll_of(list), (0.0, 300.0));
+}
+
+/// Material's destination tapped again returns its list to the top as a
+/// scroll the person sees, as Compose's `animateScrollToItem(0)` does: a
+/// glide on the display's clock, not a cut.
+#[test]
+fn a_retapped_tab_glides_its_list_to_the_top_on_the_displays_clock() {
+    let (mut p, _) = barred(APP);
+    let wall = Rc::new(Cell::new(0.0));
+    let read = wall.clone();
+    p.set_live_clock(Some(Rc::new(move || read.get())));
+    let list = id(&p, "list");
+    p.scroll_to(list, (0.0, 300.0));
+    touch(&mut p, BOTTOM, Some("tab-home"));
+    assert_eq!(
+        p.scroll_of(list),
+        (0.0, 300.0),
+        "it starts from where the list was"
+    );
+    assert!(p.needs_animation_frame());
+    for at in [100.0, 150.0] {
+        wall.set(at);
+        p.tick(at);
+        let y = p.scroll_of(list).1;
+        assert!(y > 0.0 && y < 300.0, "{at}: {y}");
+    }
+    wall.set(320.0);
+    p.tick(320.0);
+    assert_eq!(p.scroll_of(list), (0.0, 0.0));
 }
 
 #[test]

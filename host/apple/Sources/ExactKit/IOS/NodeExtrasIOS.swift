@@ -222,12 +222,15 @@ final class NodeExtras {
     /// A `scrollZoom` written and not yet applied (`ScrollZoomIOS.swift`).
     var pendingZoom: Double?
     var pendingScrollTransfer = false
-    /// A collapsing title's scroller (LLP 1075.003 Stage 3): its expanded
-    /// title's inset, where `scrollTop` 0 rests; 0 for every other scroller.
+    /// Run once when UIKit's scroll animation on its scroller ends, unless the reader drags first; true when it
+    /// moved the scroller again.
+    var afterScrollAnimation: (() -> Bool)?
+    var scrollAsks: UInt = 0
     package var controlRide: CGFloat = 0
+    /// A scroller under a route's bar (LLP 1075.003 Stage 3): the inset where
+    /// `scrollTop` 0 lays its content out, with a large title open, as it last
+    /// rested at its top; 0 for every other scroller.
     package var scrollOrigin: CGFloat = 0
-    /// …and the smallest inset it has had: its title collapsed.
-    package var scrollCollapsed: CGFloat = 0
     /// What the style last said of the scroll view's indicators and deceleration.
     weak var nativeScrollView: UIScrollView?
     weak var nativeScrollDelegate: (any UIScrollViewDelegate)?
@@ -526,7 +529,15 @@ extension NodeView {
 extension NodeView {
     package var controlRide: CGFloat { get { extras?.controlRide ?? 0 } set { if newValue != 0 || extras != nil { more.controlRide = newValue } } }
     package var scrollOrigin: CGFloat { get { extras?.scrollOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.scrollOrigin = newValue } } }
-    package var scrollCollapsed: CGFloat { get { extras?.scrollCollapsed ?? 0 } set { if newValue != 0 || extras != nil { more.scrollCollapsed = newValue } } }
+    /// Run once when UIKit's scroll animation on its scroller ends (`scrollViewDidEndScrollingAnimation`); a drag
+    /// drops it, since the reader then has the list. True when it animated the scroller again, whose end is then
+    /// the scroll's end.
+    package var afterScrollAnimation: (() -> Bool)? { get { extras?.afterScrollAnimation } set { if newValue != nil || extras != nil { more.afterScrollAnimation = newValue } } }
+    /// How many times the app has asked its scroller to move: a `scrollTop` or `scrollLeft` write, or a
+    /// `scrollIntoView` of something inside it. A host default that would move it reads this before and after the
+    /// press it answers, and gives way to what the press asked (LLP 1070.000 §2.6).
+    package var scrollAsks: UInt { extras?.scrollAsks ?? 0 }
+    func askedToScroll() { more.scrollAsks &+= 1 }
     var scrollWritten: String? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
     package var hatchReusable: Bool { get { extras?.hatchReusable ?? false } set { if newValue || extras != nil { more.hatchReusable = newValue } } }
     package var navigationPaint: NavigationPaintRole { get { extras?.navigationPaint ?? .sibling } set { if newValue != .sibling || extras != nil { more.navigationPaint = newValue } } }

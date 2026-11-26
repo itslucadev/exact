@@ -22,8 +22,9 @@ Right after launch on the open Duo, tapping Library's selected tab scrolled the 
 past its top. UIKit laid the bar out tall before it placed the vertical bar, and Exact kept
 that inset as the large title's open one. A first fix sampled any title under a vertical bar
 as inline. That broke the reselect on the closed Duo, where a search field or a subtitle view
-still collapses, and James found it the next round. Now a route that appears with its list at
-its top takes the inset it has there.
+still collapses, and James found it the next round: short of the top, then the field jumping
+open. Now the reselect finds, at the tap, where UIKit's status-bar tap would end (the list at
+its top, the title and the field open) and animates there; no inset kept from earlier stands in.
 
 The agent's frozen clock takes a reselect's unanimated path, and its fold is not the
 hinge's, so the overshoot and the 36 points showed only with real taps, the hinge and a
