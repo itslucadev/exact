@@ -227,26 +227,18 @@ package struct SafeReach {
 
     /// A carousel's side clearance (LLP 1123 C33): the content scroller around it takes the side band into its own
     /// inset, which UIKit takes out of the safe area of what it holds, so UIKit's adjustment gives the carousel none.
-    /// Exact writes it under `.never` instead, the reach on each side, so its first item rests clear at its start and
-    /// its last at its end while the items scroll under the band.
-    static func applyCarousel(_ reach: UIEdgeInsets, to v: NodeView, _ sv: UIScrollView, scrollLeft: CGFloat) {
-        let want = UIEdgeInsets(top: 0, left: reach.left, bottom: 0, right: reach.right)
-        let old = v.safeReach.inset
-        if reach == .zero {
-            if v.safeReach.behavior == .never, sv.contentInsetAdjustmentBehavior == .never { sv.contentInsetAdjustmentBehavior = .automatic }
-            v.safeReach.behavior = nil
-        } else {
-            if sv.contentInsetAdjustmentBehavior != .never { sv.contentInsetAdjustmentBehavior = .never }
-            v.safeReach.behavior = .never
-        }
+    /// Its inset carries the reach on each side instead, so its first item rests clear at its start and its last at its
+    /// end while the items scroll under the band. CSS `scrollLeft` counts that inset (`scrollLeftInset`) and holds still
+    /// while it changes, as across the reach (`setReach`).
+    static func applyCarousel(_ reach: UIEdgeInsets, to v: NodeView, _ sv: UIScrollView) {
+        let want = UIEdgeInsets(top: 0, left: reach.left, bottom: 0, right: reach.right), old = v.safeReach.inset
         guard want != old else { return }
+        let left = sv.contentOffset.x + v.scrollLeftInset(sv)
         sv.contentInset.left += want.left - old.left
         sv.contentInset.right += want.right - old.right
         v.safeReach.inset = want
-        // The reach and UIKit's own adjustment each move the offset while the inset changes hands: CSS `scrollLeft` is
-        // what it was before the reach, so the first item rests where layout put it
         if !sv.isTracking, !sv.isDragging, !sv.isDecelerating {
-            sv.contentOffset.x = PixelGrid.offset(CGPoint(x: scrollLeft - sv.adjustedContentInset.left, y: sv.contentOffset.y), in: sv).x
+            sv.contentOffset.x = PixelGrid.offset(CGPoint(x: left - v.scrollLeftInset(sv), y: sv.contentOffset.y), in: sv).x
         }
     }
 
@@ -257,10 +249,9 @@ package struct SafeReach {
         if reach == .zero, v.reach == .zero, state.behavior == nil, !state.bounce, state.inset == .zero { return }
         // The view is outset on the pixel grid by main's own reach (`setReach`): a scroller grows its scroll view, a
         // box its native view, each with its bounds origin shifted so its children stay where layout put them
-        let scrollLeft = v.scroll.map { $0.contentOffset.x + $0.adjustedContentInset.left } ?? 0
         v.setReach(reach)
         guard let sv = v.scroll else { return }
-        if outer(v) != nil, axes(v).x, !axes(v).y { applyCarousel(reach, to: v, sv, scrollLeft: scrollLeft); return }
+        if outer(v) != nil, axes(v).x, !axes(v).y { applyCarousel(reach, to: v, sv); return }
         if reach == .zero {
             if let set = v.safeReach.behavior, sv.contentInsetAdjustmentBehavior == set { sv.contentInsetAdjustmentBehavior = .automatic } // PROTO: return UIKit's default
             v.safeReach.behavior = nil
@@ -296,7 +287,7 @@ package struct SafeReach {
     /// content fits. The adjusted inset trails a restoring bar; a safe-area change must not fill that lag.
     static func reconcile(_ v: NodeView) {
         // A carousel's side clearance is its own (`applyCarousel`)
-        guard let sv = v.scroll, v.safeReach.behavior != .never else { return }
+        guard let sv = v.scroll, !(outer(v) != nil && axes(v).x && !axes(v).y) else { return }
         if v.safeReach.insetView != ObjectIdentifier(sv) { v.safeReach.inset = .zero; v.safeReach.insetView = ObjectIdentifier(sv) }
         let r = v.reach, own = v.safeReach.own, ci = sv.contentInset
         let adjusts = (x: sv.contentSize.width > sv.bounds.width || sv.alwaysBounceHorizontal,

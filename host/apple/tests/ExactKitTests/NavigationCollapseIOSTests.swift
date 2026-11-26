@@ -976,6 +976,11 @@ final class NavigationCollapseIOSTests: XCTestCase {
         }
         let first = try node(session, "card-1"), last = try node(session, "card-8")
         XCTAssertEqual(frame(first).minX, window.bounds.minX + 60 + 16, accuracy: 0.5, "the first card rests past the leading inset and the padding")
+        // CSS `scrollLeft` 0 written back (a batch, a restore) keeps the first card there and not under the inset
+        strip.pendingScrollLeft = 0
+        strip.applyPendingScroll(instant: true)
+        sv.layoutIfNeeded()
+        XCTAssertEqual(frame(first).minX, window.bounds.minX + 60 + 16, accuracy: 0.5, "scrollLeft 0 keeps the first card clear")
         sv.setContentOffset(CGPoint(x: sv.contentSize.width - sv.bounds.width + sv.adjustedContentInset.right, y: 0), animated: false)
         sv.layoutIfNeeded()
         XCTAssertEqual(frame(last).maxX, window.bounds.maxX - 84 - 16, accuracy: 0.5, "the last card rests short of the trailing inset and the padding")

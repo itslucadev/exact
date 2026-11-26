@@ -612,9 +612,11 @@ extension NodeView {
         return o
     }
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
-    /// insets it, or past native content room, as `scrollTopInset` is for `scrollTop`.
+    /// insets it, or past native content room and the side inset its reach writes (`SafeReach.applyCarousel`), as
+    /// `scrollTopInset` is past the band's for `scrollTop`.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
-        sv.contentInsetAdjustmentBehavior != .never ? sv.adjustedContentInset.left : extras?.nativeScrollContentInsets.left ?? 0
+        sv.contentInsetAdjustmentBehavior != .never ? sv.adjustedContentInset.left
+            : (extras?.nativeScrollContentInsets.left ?? 0) + safeReach.inset.left
     }
     package var bandInset: UIEdgeInsets { extras?.bandInset ?? .zero }
     var bandOver: NodeView? { get { extras?.bandOver } set { if newValue != nil || extras != nil { more.bandOver = newValue } } }
