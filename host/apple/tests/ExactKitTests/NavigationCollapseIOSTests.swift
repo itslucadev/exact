@@ -974,6 +974,7 @@ final class NavigationCollapseIOSTests: XCTestCase {
         until("the strip runs under both side insets") {
             frame(sv).minX <= window.bounds.minX + 0.5 && frame(sv).maxX >= window.bounds.maxX - 0.5
         }
+        XCTAssertTrue(sv.alwaysBounceHorizontal, "a row bounces sideways whatever its content's width")
         let first = try node(session, "card-1"), last = try node(session, "card-8")
         XCTAssertEqual(frame(first).minX, window.bounds.minX + 60 + 16, accuracy: 0.5, "the first card rests past the leading inset and the padding")
         // CSS `scrollLeft` 0 written back (a batch, a restore) keeps the first card there and not under the inset
