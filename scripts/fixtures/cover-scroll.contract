@@ -44,3 +44,5 @@ component CoverScroll
               for i in [1, 2, 3, 4, 5, 6, 7, 8] key=i
                 view width=150 height=100 flex-shrink=0 background-color="#cc6633" testId=`card-${i}`
             column height=1600
+          // The route's name for Back's history menu, its last child: it takes no space (NavigationCollapseIOSTests)
+          head title="Cover"
