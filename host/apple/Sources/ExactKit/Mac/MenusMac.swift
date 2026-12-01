@@ -13,6 +13,15 @@ import AppKit
 
 final class AccessibleMenuItem: NSMenuItem {
     weak var owner: NodeView?
+    /// Drawn in system red; white while highlighted (`MenuHost.menu(_:willHighlight:)`).
+    var destructive = false
+    func styleDestructive(highlighted: Bool) {
+        guard destructive else { return }
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : NSColor.systemRed,
+            .font: NSFont.menuFont(ofSize: 0),
+        ])
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .enabled, owner?.ariaUnavailable == true { return false }
         return super.accessibilityAttributeValue(attribute)
@@ -866,6 +875,12 @@ package final class MenuHost: NSObject {
         item.owner = row
         if #available(macOS 14.4, *) { item.subtitle = label.subtitle }
         else if let subtitle = label.subtitle { item.title = [label.title, subtitle].filter { !$0.isEmpty }.joined(separator: " — ") }
+        // A destructive row reads red, as a chooser's (ChooserMac.swift) and SwiftUI's
+        // `role: .destructive` item do; dimmed as any other when it cannot be chosen.
+        if row.props["destructive"] == "true", !row.disabled, !row.inert {
+            item.destructive = true
+            item.styleDestructive(highlighted: false)
+        }
         return item
     }
     /// The menu of `pop`, reached through `path`'s openers (each row that
@@ -876,6 +891,7 @@ package final class MenuHost: NSObject {
     private func items(of pop: NodeView, path: [Step], from source: NodeView?, presentation: Int, once: Picked, bubbled: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self // a destructive item's colour follows the highlight
         let popovers = path.compactMap(\.parent) + [pop]
         func separate() { if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) } }
         func add(_ row: NodeView) {
@@ -1043,6 +1059,13 @@ extension MenuHost: NSMenuDelegate {
     /// A key's search for its menu item fills no toolbar menu: a row's
     /// shortcut is the page's (ShortcutsMac.swift), and filling presses the
     /// button.
+    /// A destructive item's red would sit on the accent highlight: it turns
+    /// the highlighted text colour while highlighted, as SwiftUI's does.
+    package func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for case let row as AccessibleMenuItem in menu.items where row.destructive {
+            row.styleDestructive(highlighted: row === item)
+        }
+    }
     package func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool { false }
 }
 
