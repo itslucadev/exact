@@ -16,6 +16,8 @@
 import AppKit
 
 final class StatusItemHost: NSObject {
+    /// A status item image's height in points.
+    static let iconHeight: CGFloat = 18
     private unowned let presenter: Presenter
     /// Every session's host, oldest first.
     nonisolated(unsafe) private static var hosts: [Weak] = []
@@ -115,11 +117,18 @@ final class StatusItemHost: NSObject {
         let imageKey = presenter.menus.imageKey(of: node)
         if images[node.id] != imageKey {
             images[node.id] = imageKey
-            let template = presenter.menus.image(of: node)?.copy() as? NSImage
+            var template = presenter.menus.image(of: node)?.copy() as? NSImage
+            // A custom vector is drawn at the menu bar's icon height with its
+            // viewBox aspect (Apple's HIG), not the 13-point control font a
+            // menu row uses.
+            if let symbol = node.face?.symbol, let natural = template?.size, natural.height > 0,
+               let menuBarGlyph = FaceSymbol.pathImage(symbol, points: Self.iconHeight * max(natural.width, natural.height) / natural.height) {
+                template = menuBarGlyph
+            }
             // The menu bar tints a template image (D7, Apple's HIG).
             template?.isTemplate = true
-            if let template, template.size.height > 18 {
-                template.size = NSSize(width: template.size.width * 18 / template.size.height, height: 18)
+            if let template, template.size.height > Self.iconHeight {
+                template.size = NSSize(width: template.size.width * Self.iconHeight / template.size.height, height: Self.iconHeight)
             }
             button.image = template
         }
