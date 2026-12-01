@@ -22,7 +22,10 @@ extension ControlHost {
         if let picker = control as? NSDatePicker { configureDate(picker, owner); return }
         guard let popup = control as? NSPopUpButton else { return }
         (popup as? SelectField)?.owner = owner
-        popup.bezelStyle = owner.inGroupedForm ? .inline : .push
+        let grouped = owner.inGroupedForm
+        (popup.cell as? PopupCellMac)?.grouped = grouped
+        popup.bezelStyle = .push
+        if popup.isBordered == grouped { popup.isBordered = !grouped }
         let menu = selectMenu(owner.id)
         guard menus[owner.id] != menu else { return }
         menus[owner.id] = menu

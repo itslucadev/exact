@@ -70,7 +70,51 @@ final class SwitchMac: NSSwitch {
     }
 }
 
+/// A grouped form's pop-up is SwiftUI's grouped `Form` picker, as System
+/// Settings shows it: the choice in the label's colour, then a 20-point
+/// circle holding the up-down chevron, and no bezel. AppKit has no bezel for
+/// it (SwiftUI draws its own), so the cell draws it, measured off SwiftUI.
 final class PopupCellMac: NSPopUpButtonCell {
+    static let circle: CGFloat = 20
+    static let gap: CGFloat = 9
+    private static let fill = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.097) : NSColor(white: 0, alpha: 0.06)
+    }
+    var grouped = false {
+        didSet {
+            guard grouped != oldValue else { return }
+            arrowPosition = grouped ? .noArrow : .arrowAtCenter
+            alignment = grouped ? .right : .natural
+            controlView?.needsDisplay = true
+        }
+    }
+    private var trailing: CGFloat { grouped ? Self.gap + Self.circle : 0 }
+    override var cellSize: NSSize {
+        var size = super.cellSize
+        size.width += trailing
+        return size
+    }
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        var rect = super.drawingRect(forBounds: rect)
+        rect.size.width = max(0, rect.width - trailing)
+        return rect
+    }
+    override func draw(withFrame frame: NSRect, in view: NSView) {
+        guard grouped else { return super.draw(withFrame: frame, in: view) }
+        let side = Self.circle
+        let circle = view.backingAlignedRect(NSRect(x: frame.maxX - side, y: frame.midY - side / 2, width: side, height: side), options: .alignAllEdgesNearest)
+        let alpha: CGFloat = isEnabled ? (isHighlighted ? 1.6 : 1) : 0.5
+        Self.fill.withAlphaComponent(Self.fill.alphaComponent * alpha).setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        let tint: NSColor = isEnabled ? .labelColor : .tertiaryLabelColor
+        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold).applying(.init(hierarchicalColor: tint))
+        if let chevron = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            let size = chevron.size
+            let box = view.backingAlignedRect(NSRect(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest)
+            chevron.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        drawInterior(withFrame: frame, in: view)
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .enabled, (controlView as? NSControl)?.ariaUnavailableFromNode == true { return false }
         return super.accessibilityAttributeValue(attribute)
